@@ -89,7 +89,7 @@ async function startCamera(){
     stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(zoom===.5?{deviceId:{exact:ultraId}}:{facingMode:'environment'}),width:{ideal:3840},height:{ideal:2160}}});
     $('video').srcObject=stream;$('start').hidden=true;
     const cams=await navigator.mediaDevices.enumerateDevices();
-    ultraId=cams.find(d=>d.kind==='videoinput'&&/超広角|ultra wide/i.test(d.label))?.deviceId;
+    ultraId=cams.find(d=>d.kind==='videoinput'&&/超広角|ultra ?wide/i.test(d.label)&&/背面|back|rear/i.test(d.label))?.deviceId;
   }catch(e){
     $('start').hidden=false;
     $('start').textContent='カメラを使えません。httpsで開き、許可してください';
