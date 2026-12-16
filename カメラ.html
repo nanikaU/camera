@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>構図カメラ</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;color:#fff;font-family:-apple-system,sans-serif;height:100dvh;display:flex;flex-direction:column;align-items:center;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#stageWrap{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;container-type:size}
+#stage{position:relative;width:min(100cqw,56.25cqh);aspect-ratio:9/16;overflow:hidden;background:#111}
+#stage>*{position:absolute;inset:0;width:100%;height:100%}
+video,#ref{object-fit:cover}
+#ref{pointer-events:none;opacity:.35}
+svg{pointer-events:none}
+#start{background:transparent;display:flex;align-items:center;justify-content:center;font-size:18px}
+.row{display:flex;gap:8px;padding:6px 10px;width:100%;overflow-x:auto;justify-content:safe center;align-items:center;flex-shrink:0}
+button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 14px;font-size:14px;white-space:nowrap}
+.on{background:#fff;color:#000}
+#shutter{width:68px;height:68px;border-radius:50%;background:#fff;border:5px solid #888;flex-shrink:0}
+#level{min-width:76px;text-align:center;font-size:13px}
+[hidden]{display:none!important}
+#result{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top) 10px 20px;gap:10px}
+#result img{flex:1;min-height:0;max-width:100%;object-fit:contain}
+</style>
+</head>
+<body>
+<div id="stageWrap"><div id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <img id="ref" alt="" hidden>
+  <svg id="guide" viewBox="0 0 90 160"></svg>
+  <button id="start">タップしてカメラを起動</button>
+</div></div>
+<div class="row" id="presets"></div>
+<div class="row" id="filters"></div>
+<div class="row">
+  <button id="hintBtn" class="on">ヒント</button>
+  <label>お手本<input id="file" type="file" accept="image/*" hidden></label>
+  <input id="alpha" type="range" min="0" max="80" value="35" hidden style="width:90px;flex-shrink:0">
+  <button id="levelBtn">水平器</button>
+</div>
+<div class="row" style="justify-content:space-around">
+  <button id="zoom">1×</button>
+  <button id="shutter" aria-label="撮影"></button>
+  <span id="level"></span>
+</div>
+<div id="result" hidden>
+  <img id="shot" alt="撮影した写真">
+  <div class="row"><button id="back">撮り直す</button><button id="save" class="on">保存</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const person=d=>`<path d="${d}" fill="rgba(255,255,255,.12)" stroke="#ffe27a" stroke-width=".7" stroke-dasharray="2 1.5"/>`;
+// [x, y, 文] は 90×160 の座標
+const PRESETS=[
+ {name:'グリッド',shape:'',hints:[]},
+ {name:'後ろ姿',
+  shape:person('M52 100C52 72 58 59 72 59S90 72 90 88V101L80 103C86 106 89 110 90 116V160H60L61 130 57 145 53 143 58 110Q62 104 68 102Z'),
+  hints:[[30,68,'⬇ 左に景色をしっかり'],[70,135,'体は切れてOK ➡']]},
+ {name:'上半身',
+  shape:person('M46 86C36 86 32 94 33 104S39 117 43 118Q35 120 32 130L24 126 23 115 17 116 18 129 31 141 33 160H59V135L61 160H65L60 126Q58 120 50 118C57 116 61 108 61 100C61 91 55 86 46 86Z'),
+  hints:[[45,70,'⬆ 景色を見せるなら上を広く'],[45,80,'背景の水平を意識'],[64,116,'⬅ 同じ高さから']]},
+ {name:'ごはん',
+  shape:person('M45 46C36 46 32 52 33 61S38 72 41 74L32 78 18 82 17 92 25 93 35 87 37 102H53L55 87 65 93 73 92 72 82 58 78 49 74C54 72 57 68 57 61S54 46 45 46Z')
+   +'<path d="M0 102H90" stroke="#ffe27a" stroke-width=".7"/>',
+  hints:[[65,56,'⬅ 顔は中央の少し上'],[24,99,'⬇ 机はこの線'],[45,116,'料理は相手側に寄せる ⬇']]}
+];
+let current=1,showHints=true,zoom=1,stream,ultraId;
+function draw(){
+  const p=PRESETS[current];
+  let s='<path d="M30 0V160M60 0V160M0 53.33H90M0 106.67H90" stroke="rgba(255,255,255,.7)" stroke-width=".3" fill="none"/>'+p.shape;
+  if(showHints)for(const[x,y,t]of p.hints){
+    const w=[...t].length*3.6+3;
+    s+=`<rect x="${x-w/2}" y="${y-4}" width="${w}" height="6" fill="rgba(0,0,0,.7)"/><text x="${x}" y="${y}" fill="#fff" font-size="3.4" text-anchor="middle">${t}</text>`;
+  }
+  $('guide').innerHTML=s;
+  [...$('presets').children].forEach((b,i)=>b.classList.toggle('on',i===current));
+}
+PRESETS.forEach((p,i)=>{
+  const b=document.createElement('button');
+  b.textContent=p.name;b.onclick=()=>{current=i;draw()};$('presets').append(b);
+});
+draw();
+
+async function startCamera(){
+  try{
+    stream?.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(zoom===.5?{deviceId:{exact:ultraId}}:{facingMode:'environment'}),width:{ideal:3840},height:{ideal:2160}}});
+    $('video').srcObject=stream;$('start').hidden=true;
+    const cams=await navigator.mediaDevices.enumerateDevices();
+    ultraId=cams.find(d=>d.kind==='videoinput'&&/超広角|ultra wide/i.test(d.label))?.deviceId;
+  }catch(e){
+    $('start').hidden=false;
+    $('start').textContent='カメラを使えません。httpsで開き、許可してください';
+  }
+}
+$('start').onclick=startCamera;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream)startCamera()});
+
+$('hintBtn').onclick=e=>{showHints=!showHints;e.target.classList.toggle('on',showHints);draw()};
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  $('ref').src=URL.createObjectURL(f);$('ref').hidden=false;$('alpha').hidden=false;
+};
+$('alpha').oninput=e=>$('ref').style.opacity=e.target.value/100;
+$('zoom').onclick=async()=>{
+  const was=zoom;
+  zoom=zoom===1?2:zoom===2&&ultraId?.5:1;
+  $('zoom').textContent=zoom+'×';
+  $('video').style.transform=`scale(${Math.max(zoom,1)})`;
+  if(was===.5||zoom===.5)await startCamera();
+};
+
+$('levelBtn').onclick=async()=>{
+  const D=window.DeviceOrientationEvent;
+  if(!D)return;
+  if(D.requestPermission&&await D.requestPermission()!=='granted')return;
+  $('levelBtn').classList.add('on');
+  window.addEventListener('deviceorientation',e=>{
+    if(e.gamma===null)return;
+    const g=Math.round(e.gamma);
+    $('level').textContent=Math.abs(g)<=1?'✅ 水平':`傾き ${g}°`;
+  });
+};
+
+// [名前, 明るさ, コントラスト, 彩度, セピア]
+const FILTERS=[['ノーマル',1,1,1,0],['フィルム',1.05,.9,.85,.25],['ラテ',1.08,.95,.9,.45],['透明感',1.12,.92,1.05,0],['鮮やか',1.02,1.1,1.35,0],['モノクロ',1.05,1.1,0,0]];
+let filter=FILTERS[0];
+FILTERS.forEach(f=>{
+  const b=document.createElement('button');b.textContent=f[0];
+  b.onclick=()=>{
+    filter=f;const[,br,co,sa,se]=f;
+    $('video').style.filter=`brightness(${br}) contrast(${co}) saturate(${sa}) sepia(${se})`;
+    [...$('filters').children].forEach(x=>x.classList.toggle('on',x===b));
+  };
+  $('filters').append(b);
+});
+$('filters').firstChild.classList.add('on');
+// iPhoneのSafariはcanvasのfilterが使えないので、画素を直接計算する
+function applyFilter(c){
+  const[,br,co,sa,se]=filter;if(filter===FILTERS[0])return;
+  const x=c.getContext('2d'),img=x.getImageData(0,0,c.width,c.height),d=img.data;
+  const clip=v=>v<0?0:v>255?255:v,t=127.5*(1-co),k=1-se;
+  for(let i=0;i<d.length;i+=4){
+    const r=clip(clip(d[i]*br)*co+t),g=clip(clip(d[i+1]*br)*co+t),b=clip(clip(d[i+2]*br)*co+t);
+    const l=.213*r+.715*g+.072*b;
+    const R=clip(l+(r-l)*sa),G=clip(l+(g-l)*sa),B=clip(l+(b-l)*sa);
+    d[i]=R*k+se*clip(.393*R+.769*G+.189*B);
+    d[i+1]=G*k+se*clip(.349*R+.686*G+.168*B);
+    d[i+2]=B*k+se*clip(.272*R+.534*G+.131*B);
+  }
+  x.putImageData(img,0,0);
+}
+
+let blob;
+$('shutter').onclick=()=>{
+  const v=$('video');if(!v.videoWidth)return;
+  let w=v.videoWidth,h=v.videoHeight;
+  if(w/h>9/16)w=h*9/16;else h=w*16/9;
+  w/=Math.max(zoom,1);h/=Math.max(zoom,1);
+  const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);
+  c.getContext('2d').drawImage(v,(v.videoWidth-w)/2,(v.videoHeight-h)/2,w,h,0,0,c.width,c.height);
+  applyFilter(c);
+  c.toBlob(b=>{blob=b;$('shot').src=URL.createObjectURL(b);$('result').hidden=false},'image/jpeg',.95);
+};
+$('back').onclick=()=>$('result').hidden=true;
+$('save').onclick=async()=>{
+  const file=new File([blob],`photo_${Date.now()}.jpg`,{type:'image/jpeg'});
+  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+};
+</script>
+</body>
+</html>
