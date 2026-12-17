@@ -151,11 +151,17 @@ async function startCamera(){
   }
   starting=false;
 }
+// 端末の倍率が画面表示の何倍にあたるか。
+// 下限が1未満なら端末の数字がそのまま表示倍率(iPhoneの複合カメラは0.5から)。
+// 超広角を含むのに下限が1のときは、端末の1が表示の0.5×
+function zoomBase(cap){
+  if(cap&&cap.min<1)return 1;
+  return usingId&&(usingId===virtualId||usingId===ultraId)?2:1;
+}
 function applyZoom(){
   const t=stream?.getVideoTracks()[0];if(!t)return;
   const cap=t.getCapabilities?.().zoom;
-  // 複合カメラと超広角は、端末の1倍が画面表示の0.5×
-  const base=usingId&&(usingId===virtualId||usingId===ultraId)?2:1;
+  const base=zoomBase(cap);
   const target=zoom*base;
   if(cap){
     hwZoom=Math.min(cap.max,Math.max(cap.min,target));
@@ -164,7 +170,7 @@ function applyZoom(){
 }
 // 端末側で足りない分は切り抜きで拡大する
 function digitalZoom(){
-  const base=usingId&&(usingId===virtualId||usingId===ultraId)?2:1;
+  const base=zoomBase(stream?.getVideoTracks()[0]?.getCapabilities?.().zoom);
   return Math.max(1,zoom*base/hwZoom);
 }
 function setZoom(z){
