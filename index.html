@@ -26,6 +26,25 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
 #zooms button{width:44px;height:36px;padding:0;font-size:13px}
 #zooms button.on{background:#222;color:#ffd60a}
 #dial{width:100%;max-width:420px;height:34px;touch-action:none}
+#panel{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));max-width:440px;margin:auto;height:300px;border-radius:40px;background:rgba(60,60,60,.72);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.2);display:flex;flex-direction:column;align-items:center;padding-top:14px;gap:12px;user-select:none;-webkit-user-select:none}
+#close{position:absolute;left:18px;top:24px;width:40px;height:40px;padding:0;border-radius:50%;font-size:26px}
+#tabs{display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px}
+#tabs button{background:none;padding:8px 14px}
+#tabs .sel{background:rgba(255,255,255,.12);color:#ffd60a}
+#pal,#texPane{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%}
+#pad{position:relative;width:170px;height:170px;border-radius:24px;touch-action:none;border:1px solid #777;
+  background:radial-gradient(circle,rgba(255,255,255,.55) 1.5px,transparent 2px) 0 0/15.27px 15.27px,linear-gradient(transparent,rgba(10,10,20,.88)),linear-gradient(90deg,#aaa9a2,#b5a08c 45%,#8b92b8)}
+#knob{position:absolute;width:24px;height:24px;margin:-12px;border-radius:50%;background:#fff;pointer-events:none}
+.steps{display:flex;align-items:center;gap:6px}
+.steps button{background:none;font-size:22px;padding:0 10px}
+.bars{display:flex;align-items:center;touch-action:none;height:34px}
+.bars i{width:13px;height:30px;display:flex;align-items:center;justify-content:center}
+.bars i::after{content:"";width:4px;height:12px;border-radius:2px;background:#fff}
+.bars i.lit::after{height:28px;background:#ffd60a}
+#texes{display:flex;justify-content:space-evenly;width:100%;margin-top:18px}
+#texes button{background:none;padding:0;width:19%;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:11px;white-space:pre-line;line-height:1.3;height:92px;color:#fff}
+#texes svg{width:52px;height:52px;border-radius:50%;background:#333;padding:13px;fill:none;stroke:#fff;stroke-width:2}
+#texes .sel svg{background:#eee;stroke:#000}
 [hidden]{display:none!important}
 #result{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top) 10px 20px;gap:10px}
 #result img{flex:1;min-height:0;max-width:100%;object-fit:contain}
@@ -40,8 +59,8 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
   <button id="start">タップしてカメラを起動</button>
 </div></div>
 <div class="row" id="presets"></div>
-<div class="row" id="filters"></div>
 <div class="row">
+  <button id="styleBtn">スタイル</button>
   <button id="hintBtn" class="on">ヒント</button>
   <label>お手本<input id="file" type="file" accept="image/*" hidden></label>
   <input id="alpha" type="range" min="0" max="80" value="35" hidden style="width:90px;flex-shrink:0">
@@ -51,6 +70,13 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
 <div class="row" style="position:relative">
   <button id="shutter" aria-label="撮影"></button>
   <span id="level"></span>
+</div>
+<div id="panel" hidden>
+  <button id="close" aria-label="戻る">‹</button>
+  <div id="tabs"><button id="tabPal" class="sel">パレット</button><button id="tabTex">テクスチャ</button></div>
+  <div id="pal"><div id="pad"><div id="knob"></div></div>
+    <div class="steps"><button data-d="-1" aria-label="弱く">−</button><div class="bars" id="palBars"></div><button data-d="1" aria-label="強く">＋</button></div></div>
+  <div id="texPane" hidden><div id="texes"></div><div class="bars" id="texBars"></div></div>
 </div>
 <div id="result" hidden>
   <img id="shot" alt="撮影した写真">
@@ -205,22 +231,59 @@ $('levelBtn').onclick=async()=>{
   });
 };
 
-// ---- フィルター(プレビューと保存で同じ処理を使う) ----
-const FILTERS=['ノーマル','5S','Paris'];
-let filter=0;
-FILTERS.forEach((name,i)=>{
-  const b=document.createElement('button');b.textContent=name;
-  b.onclick=()=>{filter=i;[...$('filters').children].forEach(x=>x.classList.toggle('on',x===b))};
-  $('filters').append(b);
+// ---- スタイル(パレットとテクスチャ) ----
+// padX: 左が暖色・右が寒色 / padY: 上が明るい・下が暗い (-5〜5)
+const st={x:0,y:0,pal:7,tex:0,amt:[0,5,5,5,5]};
+const TEX=[
+ ['標準','<circle cx="12" cy="12" r="10"/><path d="M4 4L20 20"/>'],
+ ['肌の\nやわらかさ','<circle cx="12" cy="7" r="4"/><path d="M3 21c0-12 18-12 18 0Z"/>'],
+ ['グロー','<circle cx="12" cy="12" r="9" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7.07"/>'],
+ ['フィルム','<path d="M3 3H21V21H3ZM7 3V21M17 3V21M7 12H17M3 8H7M3 16H7M17 8H21M17 16H21"/>'],
+ ['グレイン','<path d="M4 4H21M4 8H21M4 12H21M4 16H21M4 20H21" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="0 4"/>']
+];
+function ui(){
+  $('knob').style.left=(st.x+5.5)/11*100+'%';$('knob').style.top=(5.5-st.y)/11*100+'%';
+  [...$('palBars').children].forEach((b,i)=>b.classList.toggle('lit',i<st.pal));
+  [...$('texBars').children].forEach((b,i)=>b.classList.toggle('lit',i<st.amt[st.tex]));
+  $('texBars').style.visibility=st.tex?'visible':'hidden';
+  [...$('texes').children].forEach((b,i)=>b.classList.toggle('sel',i===st.tex));
+  $('styleBtn').classList.toggle('on',!!(st.x||st.y||st.tex));
+}
+TEX.forEach(([name,icon],i)=>{
+  const b=document.createElement('button');
+  b.innerHTML=`<svg viewBox="0 0 24 24">${icon}</svg><span>${name}</span>`;
+  b.onclick=()=>{st.tex=i;ui()};$('texes').append(b);
 });
-$('filters').firstChild.classList.add('on');
+function drag(el,fn){
+  el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);fn(e)};
+  el.onpointermove=e=>{if(el.hasPointerCapture(e.pointerId))fn(e)};
+}
+const ratio=(e,el,key,size)=>Math.min(1,Math.max(0,(e[key]-el.getBoundingClientRect()[size==='width'?'left':'top'])/el.getBoundingClientRect()[size]));
+drag($('pad'),e=>{
+  st.x=Math.min(5,Math.floor(ratio(e,$('pad'),'clientX','width')*11)-5);
+  st.y=Math.max(-5,5-Math.floor(ratio(e,$('pad'),'clientY','height')*11));ui();
+});
+$('pad').ondblclick=()=>{st.x=st.y=0;ui()};
+for(const id of ['palBars','texBars']){
+  const el=$(id);for(let i=0;i<9;i++)el.append(document.createElement('i'));
+  drag(el,e=>{
+    const n=Math.max(1,Math.ceil(ratio(e,el,'clientX','width')*9));
+    if(id==='palBars')st.pal=n;else st.amt[st.tex]=n;ui();
+  });
+}
+document.querySelectorAll('.steps button').forEach(b=>b.onclick=()=>{st.pal=Math.min(9,Math.max(1,st.pal+ +b.dataset.d));ui()});
+const tab=t=>{$('pal').hidden=t;$('texPane').hidden=!t;$('tabPal').classList.toggle('sel',!t);$('tabTex').classList.toggle('sel',t)};
+$('tabPal').onclick=()=>tab(false);$('tabTex').onclick=()=>tab(true);
+$('styleBtn').onclick=()=>$('panel').hidden=false;
+$('close').onclick=()=>$('panel').hidden=true;
+ui();
 
 const gl=$('view').getContext('webgl',{antialias:false});
 const prog=gl.createProgram();
 [[gl.VERTEX_SHADER,`attribute vec2 p;uniform vec2 crop;varying vec2 uv,q;
 void main(){q=p*.5+.5;uv=p*.5*crop+.5;gl_Position=vec4(p,0.,1.);}`],
 [gl.FRAGMENT_SHADER,`precision highp float;
-uniform sampler2D tex;uniform vec2 px;uniform int mode;varying vec2 uv,q;
+uniform sampler2D tex;uniform vec2 px,tone;uniform int mode;uniform float amt;varying vec2 uv,q;
 vec3 blur(float r){
   vec3 s=texture2D(tex,uv).rgb;
   for(int i=0;i<12;i++){
@@ -230,26 +293,29 @@ vec3 blur(float r){
   return s/13.;
 }
 float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+float noise(){return fract(sin(dot(floor(q*vec2(900.,1600.)),vec2(12.9898,78.233)))*43758.5453)-.5;}
 void main(){
   vec3 c=texture2D(tex,uv).rgb;
-  if(mode==1){        // 5S: 少し甘い解像感、暖色、白が飛びやすい
-    c=mix(c,blur(1.6),.45);
-    c=mix(vec3(luma(c)),c,.92);
-    c=(c*1.07-.5)*1.08+.5;
-    c*=vec3(1.035,1.005,.94);
-    c=c*.95+.035;
-    vec2 v=q-.5;c*=1.-dot(v,v)*.28;
-    c+=(fract(sin(dot(floor(q*vec2(900.,1600.)),vec2(12.9898,78.233)))*43758.5453)-.5)*.045;
-  }else if(mode==2){  // Paris: ふんわり明るく、ほんのりピンク
+  if(mode==1){        // 肌のやわらかさ: 肌の色の平らな部分だけをぼかす
     vec3 soft=blur(7.);
-    float edge=abs(luma(c)-luma(soft));
-    c=mix(c,soft,.5*(1.-smoothstep(.04,.18,edge)));
-    c=mix(c,1.-(1.-c)*(1.-soft),.22);
-    c=(c-.5)*.9+.515;
-    float l=clamp(luma(c),0.,1.);
-    c+=vec3(.045,.004,.028)*(1.-l*.6);
-    c=mix(vec3(luma(c)),c,.94);
+    float cb=dot(c,vec3(-.169,-.331,.5)),cr=dot(c,vec3(.5,-.419,-.081));
+    float skin=smoothstep(.01,.05,cr)*(1.-smoothstep(.16,.22,cr))*(1.-smoothstep(-.01,.03,cb));
+    float flat_=1.-smoothstep(.05,.16,abs(luma(c)-luma(soft)));
+    c=mix(c,soft,skin*flat_*amt);
+  }else if(mode==2){  // グロー: 明るい部分がにじむ
+    vec3 g=max(blur(16.)-.45,0.)*1.8;
+    c=1.-(1.-c)*(1.-clamp(g*amt,0.,1.));
+  }else if(mode==3){  // フィルム: 黒を浮かせて白を抑える
+    vec3 f=c*c*(3.-2.*c);
+    f=mix(c,f,.35)*.9+vec3(.065,.055,.05);
+    f=mix(vec3(luma(f)),f,.86)+noise()*.05;
+    c=mix(c,f,amt);
   }
+  // パレット
+  c=pow(clamp(c,0.,1.),vec3(exp(-tone.y*.45)));
+  c=(c-.5)*(1.-tone.y*.1)+.5;
+  c*=vec3(1.-tone.x*.1,1.-tone.x*.005,1.+tone.x*.12);
+  if(mode==4)c+=noise()*.22*amt;  // グレイン
   gl_FragColor=vec4(clamp(c,0.,1.),1.);
 }`]].forEach(([type,src])=>{const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
   if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(sh));gl.attachShader(prog,sh)});
@@ -276,7 +342,9 @@ function render(maxH){
   gl.uniform2f(U('crop'),w/vw,h/vh);
   // ぼかし幅は画面の見た目が同じになるように決める
   gl.uniform2f(U('px'),w/vw/720,h/vh/1280);
-  gl.uniform1i(U('mode'),filter);
+  gl.uniform1i(U('mode'),st.tex);
+  gl.uniform1f(U('amt'),st.amt[st.tex]/9);
+  gl.uniform2f(U('tone'),st.x/5*st.pal/9,st.y/5*st.pal/9);
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   return true;
 }
@@ -284,8 +352,7 @@ function render(maxH){
 
 let blob;
 $('shutter').onclick=()=>{
-  // 5Sは当時と同じ約800万画素にする
-  if(!render(filter===1?3264:4096))return;
+  if(!render(4096))return;
   $('view').toBlob(b=>{blob=b;$('shot').src=URL.createObjectURL(b);$('result').hidden=false},'image/jpeg',.95);
 };
 $('back').onclick=()=>$('result').hidden=true;
