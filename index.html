@@ -10,8 +10,9 @@
 body{background:#000;color:#fff;font-family:-apple-system,sans-serif;height:100dvh;display:flex;flex-direction:column;align-items:center;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 #stageWrap{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;container-type:size}
 #stage{position:relative;width:min(100cqw,56.25cqh);aspect-ratio:9/16;overflow:hidden;background:#111}
+#stage{touch-action:none}
 #stage>*{position:absolute;inset:0;width:100%;height:100%}
-video,#ref{object-fit:cover}
+#ref{object-fit:cover}
 #ref{pointer-events:none;opacity:.35}
 svg{pointer-events:none}
 #start{background:transparent;display:flex;align-items:center;justify-content:center;font-size:18px}
@@ -19,7 +20,12 @@ svg{pointer-events:none}
 button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 14px;font-size:14px;white-space:nowrap}
 .on{background:#fff;color:#000}
 #shutter{width:68px;height:68px;border-radius:50%;background:#fff;border:5px solid #888;flex-shrink:0}
-#level{min-width:76px;text-align:center;font-size:13px}
+#level{position:absolute;right:12px;font-size:13px}
+#zoomBar{flex-direction:column;gap:4px}
+#zooms{display:flex;gap:10px}
+#zooms button{width:44px;height:36px;padding:0;font-size:13px}
+#zooms button.on{background:#222;color:#ffd60a}
+#dial{width:100%;max-width:420px;height:34px;touch-action:none}
 [hidden]{display:none!important}
 #result{position:fixed;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;padding:env(safe-area-inset-top) 10px 20px;gap:10px}
 #result img{flex:1;min-height:0;max-width:100%;object-fit:contain}
@@ -28,6 +34,7 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
 <body>
 <div id="stageWrap"><div id="stage">
   <video id="video" autoplay playsinline muted></video>
+  <canvas id="view"></canvas>
   <img id="ref" alt="" hidden>
   <svg id="guide" viewBox="0 0 90 160"></svg>
   <button id="start">タップしてカメラを起動</button>
@@ -40,8 +47,8 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
   <input id="alpha" type="range" min="0" max="80" value="35" hidden style="width:90px;flex-shrink:0">
   <button id="levelBtn">水平器</button>
 </div>
-<div class="row" style="justify-content:space-around">
-  <button id="zoom">1×</button>
+<div class="row" id="zoomBar"><div id="zooms"></div><canvas id="dial" aria-label="ズーム"></canvas></div>
+<div class="row" style="position:relative">
   <button id="shutter" aria-label="撮影"></button>
   <span id="level"></span>
 </div>
@@ -66,7 +73,7 @@ const PRESETS=[
    +'<path d="M0 102H90" stroke="#ffe27a" stroke-width=".7"/>',
   hints:[[65,56,'⬅ 顔は中央の少し上'],[24,99,'⬇ 机はこの線'],[45,116,'料理は相手側に寄せる ⬇']]}
 ];
-let current=1,showHints=true,zoom=1,stream,ultraId;
+let current=1,showHints=true,zoom=1,stream;
 function draw(){
   const p=PRESETS[current];
   let s='<path d="M30 0V160M60 0V160M0 53.33H90M0 106.67H90" stroke="rgba(255,255,255,.7)" stroke-width=".3" fill="none"/>'+p.shape;
@@ -83,18 +90,100 @@ PRESETS.forEach((p,i)=>{
 });
 draw();
 
+// ---- カメラとズーム ----
+const MAX_ZOOM=10;
+let virtualId,ultraId,usingId,hwZoom=1,starting=false;
+const back=d=>d.kind==='videoinput'&&/背面|back|rear/i.test(d.label);
+const minZoom=()=>virtualId||ultraId?.5:1;
+// 使うカメラ: 超広角を含む複合カメラがあればそれ(切り替えが滑らか)、なければ1×未満だけ超広角
+const wantedId=()=>virtualId||(zoom<1?ultraId:undefined);
+
+async function open(id){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(id?{deviceId:{exact:id}}:{facingMode:'environment'}),width:{ideal:3840},height:{ideal:2160}}});
+  usingId=id;$('video').srcObject=stream;await $('video').play().catch(()=>{});
+}
 async function startCamera(){
+  if(starting)return;starting=true;
   try{
-    stream?.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(zoom===.5?{deviceId:{exact:ultraId}}:{facingMode:'environment'}),width:{ideal:3840},height:{ideal:2160}}});
-    $('video').srcObject=stream;$('start').hidden=true;
-    const cams=await navigator.mediaDevices.enumerateDevices();
-    ultraId=cams.find(d=>d.kind==='videoinput'&&/超広角|ultra ?wide/i.test(d.label)&&/背面|back|rear/i.test(d.label))?.deviceId;
+    await open(wantedId());
+    const cams=(await navigator.mediaDevices.enumerateDevices()).filter(back);
+    virtualId=cams.find(d=>/デュアル広角|トリプル|dual wide|triple/i.test(d.label))?.deviceId;
+    ultraId=cams.find(d=>/超広角|ultra ?wide/i.test(d.label))?.deviceId;
+    // 複合カメラはズーム操作に対応している場合だけ使う
+    if(virtualId&&!stream.getVideoTracks()[0].getCapabilities?.().zoom&&usingId===virtualId)virtualId=undefined;
+    if(usingId!==wantedId())await open(wantedId());
+    $('start').hidden=true;applyZoom();drawDial();
   }catch(e){
     $('start').hidden=false;
     $('start').textContent='カメラを使えません。httpsで開き、許可してください';
   }
+  starting=false;
 }
+function applyZoom(){
+  const t=stream?.getVideoTracks()[0];if(!t)return;
+  const cap=t.getCapabilities?.().zoom;
+  // 複合カメラと超広角は、端末の1倍が画面表示の0.5×
+  const base=usingId&&(usingId===virtualId||usingId===ultraId)?2:1;
+  const target=zoom*base;
+  if(cap){
+    hwZoom=Math.min(cap.max,Math.max(cap.min,target));
+    t.applyConstraints({advanced:[{zoom:hwZoom}]}).catch(()=>{hwZoom=1});
+  }else hwZoom=1;
+}
+// 端末側で足りない分は切り抜きで拡大する
+function digitalZoom(){
+  const base=usingId&&(usingId===virtualId||usingId===ultraId)?2:1;
+  return Math.max(1,zoom*base/hwZoom);
+}
+function setZoom(z){
+  zoom=Math.min(MAX_ZOOM,Math.max(minZoom(),z));
+  applyZoom();drawDial();
+}
+// 指を離したときに、必要ならカメラを切り替える
+const settle=()=>{if(stream&&usingId!==wantedId())startCamera()};
+
+function drawDial(){
+  const list=[.5,1,2].filter(v=>v>=minZoom());
+  const near=[...list].reverse().find(v=>zoom>=v-.001)??list[0];
+  $('zooms').replaceChildren(...list.map(v=>{
+    const b=document.createElement('button');
+    b.textContent=v===near?zoom.toFixed(1).replace('.0','')+'×':String(v).replace('0.','.');
+    b.classList.toggle('on',v===near);
+    b.onclick=()=>{setZoom(v);settle()};return b;
+  }));
+  const c=$('dial'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
+  c.width=w*r;c.height=h*r;
+  const x=c.getContext('2d');x.scale(r,r);x.textAlign='center';x.font='10px sans-serif';
+  const PX=90; // 2倍ごとの目盛り幅
+  const at=v=>w/2+Math.log2(v/zoom)*PX;
+  for(let i=0;i<=44;i++){
+    const v=.5*2**(i/10);if(v<minZoom()-.001||v>MAX_ZOOM)continue;
+    x.fillStyle='#777';x.fillRect(at(v),4,1,i%10?9:14);
+  }
+  x.fillStyle='#fff';
+  for(const v of [.5,1,2,4,8])if(v>=minZoom())x.fillText(v,at(v),31);
+  x.fillStyle='#ffd60a';x.fillRect(w/2-1,0,2,22);
+}
+let dragX=null;
+$('dial').onpointerdown=e=>{dragX=e.clientX;$('dial').setPointerCapture(e.pointerId)};
+$('dial').onpointermove=e=>{if(dragX===null)return;setZoom(zoom*2**((dragX-e.clientX)/90));dragX=e.clientX};
+$('dial').onpointerup=$('dial').onpointercancel=()=>{dragX=null;settle()};
+
+// ピンチで拡大・縮小
+const fingers=new Map();let pinch=0;
+const spread=()=>{const[a,b]=[...fingers.values()];return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+$('stage').addEventListener('pointerdown',e=>{fingers.set(e.pointerId,e);if(fingers.size===2)pinch=spread()});
+$('stage').addEventListener('pointermove',e=>{
+  if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,e);
+  if(fingers.size===2&&pinch){const d=spread();setZoom(zoom*d/pinch);pinch=d}
+});
+for(const n of ['pointerup','pointercancel','pointerleave'])$('stage').addEventListener(n,e=>{
+  if(fingers.delete(e.pointerId)&&fingers.size<2){pinch=0;settle()}
+});
+addEventListener('resize',drawDial);
+drawDial();
+
 $('start').onclick=startCamera;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&stream)startCamera()});
 
@@ -104,14 +193,6 @@ $('file').onchange=e=>{
   $('ref').src=URL.createObjectURL(f);$('ref').hidden=false;$('alpha').hidden=false;
 };
 $('alpha').oninput=e=>$('ref').style.opacity=e.target.value/100;
-$('zoom').onclick=async()=>{
-  const was=zoom;
-  zoom=zoom===1?2:zoom===2&&ultraId?.5:1;
-  $('zoom').textContent=zoom+'×';
-  $('video').style.transform=`scale(${Math.max(zoom,1)})`;
-  if(was===.5||zoom===.5)await startCamera();
-};
-
 $('levelBtn').onclick=async()=>{
   const D=window.DeviceOrientationEvent;
   if(!D)return;
@@ -124,45 +205,88 @@ $('levelBtn').onclick=async()=>{
   });
 };
 
-// [名前, 明るさ, コントラスト, 彩度, セピア]
-const FILTERS=[['ノーマル',1,1,1,0],['フィルム',1.05,.9,.85,.25],['ラテ',1.08,.95,.9,.45],['透明感',1.12,.92,1.05,0],['鮮やか',1.02,1.1,1.35,0],['モノクロ',1.05,1.1,0,0]];
-let filter=FILTERS[0];
-FILTERS.forEach(f=>{
-  const b=document.createElement('button');b.textContent=f[0];
-  b.onclick=()=>{
-    filter=f;const[,br,co,sa,se]=f;
-    $('video').style.filter=`brightness(${br}) contrast(${co}) saturate(${sa}) sepia(${se})`;
-    [...$('filters').children].forEach(x=>x.classList.toggle('on',x===b));
-  };
+// ---- フィルター(プレビューと保存で同じ処理を使う) ----
+const FILTERS=['ノーマル','5S','Paris'];
+let filter=0;
+FILTERS.forEach((name,i)=>{
+  const b=document.createElement('button');b.textContent=name;
+  b.onclick=()=>{filter=i;[...$('filters').children].forEach(x=>x.classList.toggle('on',x===b))};
   $('filters').append(b);
 });
 $('filters').firstChild.classList.add('on');
-// iPhoneのSafariはcanvasのfilterが使えないので、画素を直接計算する
-function applyFilter(c){
-  const[,br,co,sa,se]=filter;if(filter===FILTERS[0])return;
-  const x=c.getContext('2d'),img=x.getImageData(0,0,c.width,c.height),d=img.data;
-  const clip=v=>v<0?0:v>255?255:v,t=127.5*(1-co),k=1-se;
-  for(let i=0;i<d.length;i+=4){
-    const r=clip(clip(d[i]*br)*co+t),g=clip(clip(d[i+1]*br)*co+t),b=clip(clip(d[i+2]*br)*co+t);
-    const l=.213*r+.715*g+.072*b;
-    const R=clip(l+(r-l)*sa),G=clip(l+(g-l)*sa),B=clip(l+(b-l)*sa);
-    d[i]=R*k+se*clip(.393*R+.769*G+.189*B);
-    d[i+1]=G*k+se*clip(.349*R+.686*G+.168*B);
-    d[i+2]=B*k+se*clip(.272*R+.534*G+.131*B);
+
+const gl=$('view').getContext('webgl',{antialias:false});
+const prog=gl.createProgram();
+[[gl.VERTEX_SHADER,`attribute vec2 p;uniform vec2 crop;varying vec2 uv,q;
+void main(){q=p*.5+.5;uv=p*.5*crop+.5;gl_Position=vec4(p,0.,1.);}`],
+[gl.FRAGMENT_SHADER,`precision highp float;
+uniform sampler2D tex;uniform vec2 px;uniform int mode;varying vec2 uv,q;
+vec3 blur(float r){
+  vec3 s=texture2D(tex,uv).rgb;
+  for(int i=0;i<12;i++){
+    float a=float(i)*2.39996,d=r*sqrt((float(i)+1.)/12.);
+    s+=texture2D(tex,uv+vec2(cos(a),sin(a))*d*px).rgb;
   }
-  x.putImageData(img,0,0);
+  return s/13.;
 }
+float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+void main(){
+  vec3 c=texture2D(tex,uv).rgb;
+  if(mode==1){        // 5S: 少し甘い解像感、暖色、白が飛びやすい
+    c=mix(c,blur(1.6),.45);
+    c=mix(vec3(luma(c)),c,.92);
+    c=(c*1.07-.5)*1.08+.5;
+    c*=vec3(1.035,1.005,.94);
+    c=c*.95+.035;
+    vec2 v=q-.5;c*=1.-dot(v,v)*.28;
+    c+=(fract(sin(dot(floor(q*vec2(900.,1600.)),vec2(12.9898,78.233)))*43758.5453)-.5)*.045;
+  }else if(mode==2){  // Paris: ふんわり明るく、ほんのりピンク
+    vec3 soft=blur(7.);
+    float edge=abs(luma(c)-luma(soft));
+    c=mix(c,soft,.5*(1.-smoothstep(.04,.18,edge)));
+    c=mix(c,1.-(1.-c)*(1.-soft),.22);
+    c=(c-.5)*.9+.515;
+    float l=clamp(luma(c),0.,1.);
+    c+=vec3(.045,.004,.028)*(1.-l*.6);
+    c=mix(vec3(luma(c)),c,.94);
+  }
+  gl_FragColor=vec4(clamp(c,0.,1.),1.);
+}`]].forEach(([type,src])=>{const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(sh));gl.attachShader(prog,sh)});
+gl.linkProgram(prog);gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+const U=n=>gl.getUniformLocation(prog,n);
+
+// 映像を9:16に切り抜いて描く。maxH は出力の高さの上限
+function render(maxH){
+  const v=$('video'),vw=v.videoWidth,vh=v.videoHeight;if(!vw)return false;
+  let w=vw,h=vh;
+  if(w/h>9/16)w=h*9/16;else h=w*16/9;
+  const z=digitalZoom();w/=z;h/=z;
+  const ch=Math.round(Math.min(h,maxH)),cw=Math.round(ch*9/16),c=$('view');
+  if(c.width!==cw||c.height!==ch){c.width=cw;c.height=ch}
+  gl.viewport(0,0,cw,ch);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,v);
+  gl.uniform2f(U('crop'),w/vw,h/vh);
+  // ぼかし幅は画面の見た目が同じになるように決める
+  gl.uniform2f(U('px'),w/vw/720,h/vh/1280);
+  gl.uniform1i(U('mode'),filter);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  return true;
+}
+(function loop(){render(1280);requestAnimationFrame(loop)})();
 
 let blob;
 $('shutter').onclick=()=>{
-  const v=$('video');if(!v.videoWidth)return;
-  let w=v.videoWidth,h=v.videoHeight;
-  if(w/h>9/16)w=h*9/16;else h=w*16/9;
-  w/=Math.max(zoom,1);h/=Math.max(zoom,1);
-  const c=document.createElement('canvas');c.width=Math.round(w);c.height=Math.round(h);
-  c.getContext('2d').drawImage(v,(v.videoWidth-w)/2,(v.videoHeight-h)/2,w,h,0,0,c.width,c.height);
-  applyFilter(c);
-  c.toBlob(b=>{blob=b;$('shot').src=URL.createObjectURL(b);$('result').hidden=false},'image/jpeg',.95);
+  // 5Sは当時と同じ約800万画素にする
+  if(!render(filter===1?3264:4096))return;
+  $('view').toBlob(b=>{blob=b;$('shot').src=URL.createObjectURL(b);$('result').hidden=false},'image/jpeg',.95);
 };
 $('back').onclick=()=>$('result').hidden=true;
 $('save').onclick=async()=>{
