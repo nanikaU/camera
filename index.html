@@ -21,11 +21,12 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
 .on{background:#fff;color:#000}
 #shutter{width:68px;height:68px;border-radius:50%;background:#fff;border:5px solid #888;flex-shrink:0}
 #level{position:absolute;right:12px;font-size:13px}
-#zoomBar{flex-direction:column;gap:4px}
-#zooms{display:flex;gap:10px}
-#zooms button{width:44px;height:36px;padding:0;font-size:13px}
-#zooms button.on{background:#222;color:#ffd60a}
-#dial{width:100%;max-width:420px;height:34px;touch-action:none}
+#stage>#zooms{inset:auto 0 10px 0;height:auto;width:auto;display:flex;justify-content:center;gap:6px;touch-action:none}
+#zooms button{width:38px;height:38px;padding:0;border-radius:50%;font-size:13px;background:rgba(0,0,0,.35);text-shadow:0 0 3px #000}
+#zooms button.on{width:46px;height:46px;margin-top:-4px;background:rgba(0,0,0,.6);color:#ffd60a}
+#stage>#dial{inset:auto 0 0 0;height:130px;pointer-events:none}
+#stage>#name{inset:10px 0 auto 0;height:auto;text-align:center;font-size:13px;pointer-events:none;text-shadow:0 0 4px #000;line-height:1.8}
+#name b{letter-spacing:4px;font-size:10px;display:block}
 #panel{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));max-width:440px;margin:auto;height:300px;border-radius:40px;background:rgba(60,60,60,.72);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.2);display:flex;flex-direction:column;align-items:center;padding-top:14px;gap:12px;user-select:none;-webkit-user-select:none}
 #close{position:absolute;left:18px;top:24px;width:40px;height:40px;padding:0;border-radius:50%;font-size:26px}
 #tabs{display:flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px}
@@ -57,8 +58,10 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
   <img id="ref" alt="" hidden>
   <svg id="guide" viewBox="0 0 90 160"></svg>
   <button id="start">タップしてカメラを起動</button>
+  <div id="name"></div>
+  <div id="zooms"></div>
+  <canvas id="dial" hidden></canvas>
 </div></div>
-<div class="row" id="presets"></div>
 <div class="row">
   <button id="styleBtn">スタイル</button>
   <button id="hintBtn" class="on">ヒント</button>
@@ -66,7 +69,6 @@ button,label{background:#222;color:#fff;border:0;border-radius:18px;padding:8px 
   <input id="alpha" type="range" min="0" max="80" value="35" hidden style="width:90px;flex-shrink:0">
   <button id="levelBtn">水平器</button>
 </div>
-<div class="row" id="zoomBar"><div id="zooms"></div><canvas id="dial" aria-label="ズーム"></canvas></div>
 <div class="row" style="position:relative">
   <button id="shutter" aria-label="撮影"></button>
   <span id="level"></span>
@@ -98,6 +100,13 @@ const PRESETS=[
   shape:person('M45 46C36 46 32 52 33 61S38 72 41 74L32 78 18 82 17 92 25 93 35 87 37 102H53L55 87 65 93 73 92 72 82 58 78 49 74C54 72 57 68 57 61S54 46 45 46Z')
    +'<path d="M0 102H90" stroke="#ffe27a" stroke-width=".7"/>',
   hints:[[65,56,'⬅ 顔は中央の少し上'],[24,99,'⬇ 机はこの線'],[45,116,'料理は相手側に寄せる ⬇']]}
+,
+ {name:'全身',
+  shape:person('M46 53.5C40 53.5 39 58 41 60L43 62C43 66 44 68 45 69L40 71 33 73 29 67 33 61 30 59 25 68 31 79 40 77 39 92 36 94 34 120 35 150 42 151 46 124 49 150 55 150 57 118 56 92 55 85 62 104 65 103 59 83 57 72 50 69C53 66 54 61 54 58C53 54 50 53.5 46 53.5Z')
+   +'<rect x="57" y="115" width="18" height="38" rx="3" fill="none" stroke="#ffe27a" stroke-width=".7" stroke-dasharray="2 1.5"/>'
+   +'<path d="M62 115V104H68V115" fill="none" stroke="#ffe27a" stroke-width=".7"/>'
+   +'<path d="M26 96V152M24 99L26 96L28 99M24 149L26 152L28 149" fill="none" stroke="#fff" stroke-width=".5"/>',
+  hints:[[45,35,'1グリッド分余白を空ける'],[72,53,'頭の位置はここ‼'],[18,129,'なるべく平行に'],[18,136,'足長効果👌']]}
 ];
 let current=1,showHints=true,zoom=1,stream;
 function draw(){
@@ -108,12 +117,8 @@ function draw(){
     s+=`<rect x="${x-w/2}" y="${y-4}" width="${w}" height="6" fill="rgba(0,0,0,.7)"/><text x="${x}" y="${y}" fill="#fff" font-size="3.4" text-anchor="middle">${t}</text>`;
   }
   $('guide').innerHTML=s;
-  [...$('presets').children].forEach((b,i)=>b.classList.toggle('on',i===current));
+  $('name').innerHTML=`${p.name}<b>${PRESETS.map((_,i)=>i===current?'●':'○').join('')}</b>`;
 }
-PRESETS.forEach((p,i)=>{
-  const b=document.createElement('button');
-  b.textContent=p.name;b.onclick=()=>{current=i;draw()};$('presets').append(b);
-});
 draw();
 
 // ---- カメラとズーム ----
@@ -169,43 +174,75 @@ function setZoom(z){
 // 指を離したときに、必要ならカメラを切り替える
 const settle=()=>{if(stream&&usingId!==wantedId())startCamera()};
 
+const stops=()=>[.5,1,2,4,8].filter(v=>v>=minZoom());
+const fmt=v=>String(+v.toFixed(1)).replace(/^0\./,'.');
 function drawDial(){
-  const list=[.5,1,2].filter(v=>v>=minZoom());
-  const near=[...list].reverse().find(v=>zoom>=v-.001)??list[0];
-  $('zooms').replaceChildren(...list.map(v=>{
-    const b=document.createElement('button');
-    b.textContent=v===near?zoom.toFixed(1).replace('.0','')+'×':String(v).replace('0.','.');
-    b.classList.toggle('on',v===near);
-    b.onclick=()=>{setZoom(v);settle()};return b;
-  }));
-  const c=$('dial'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
+  const list=stops(),near=[...list].reverse().find(v=>zoom>=v-.001)??list[0];
+  if($('zooms').children.length!==list.length)$('zooms').replaceChildren(...list.map(()=>document.createElement('button')));
+  list.forEach((v,i)=>{
+    const b=$('zooms').children[i];b.dataset.v=v;
+    b.textContent=v===near?fmt(zoom)+'×':fmt(v);b.classList.toggle('on',v===near);
+  });
+  const c=$('dial');if(c.hidden)return;
+  const w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
   c.width=w*r;c.height=h*r;
-  const x=c.getContext('2d');x.scale(r,r);x.textAlign='center';x.font='10px sans-serif';
-  const PX=90; // 2倍ごとの目盛り幅
-  const at=v=>w/2+Math.log2(v/zoom)*PX;
-  for(let i=0;i<=44;i++){
-    const v=.5*2**(i/10);if(v<minZoom()-.001||v>MAX_ZOOM)continue;
-    x.fillStyle='#777';x.fillRect(at(v),4,1,i%10?9:14);
+  const x=c.getContext('2d');x.scale(r,r);x.textAlign='center';x.textBaseline='middle';
+  const R=w*.72,cx=w/2,cy=R+4,STEP=.42; // STEP: 2倍ごとの回転角(ラジアン)
+  x.fillStyle='rgba(0,0,0,.6)';x.beginPath();x.arc(cx,cy,R,0,7);x.fill();
+  const at=(v,radius,fn)=>{
+    const a=Math.log2(v/zoom)*STEP;if(Math.abs(a)>1)return;
+    x.save();x.translate(cx,cy);x.rotate(a);x.translate(0,-radius);fn();x.restore();
+  };
+  const top=Math.log2(MAX_ZOOM/.5)*20;
+  for(let i=0;i<=top;i++){
+    const v=.5*2**(i/20);if(v<minZoom()-.001)continue;
+    at(v,R-4,()=>{x.fillStyle=i%5?'#888':'#fff';x.fillRect(-.5,0,1,i%5?11:17)});
   }
-  x.fillStyle='#fff';
-  for(const v of [.5,1,2,4,8])if(v>=minZoom())x.fillText(v,at(v),31);
-  x.fillStyle='#ffd60a';x.fillRect(w/2-1,0,2,22);
+  for(const v of [...stops(),MAX_ZOOM])if(Math.abs(Math.log2(v/zoom))>.45)
+    at(v,R-36,()=>{x.fillStyle='#fff';x.font='13px sans-serif';x.fillText(v,0,0)});
+  x.fillStyle='#ffd60a';x.font='bold 17px sans-serif';x.fillText(fmt(zoom)+'×',cx,44);
+  x.beginPath();x.moveTo(cx-5,5);x.lineTo(cx+5,5);x.lineTo(cx,20);x.fill();
 }
-let dragX=null;
-$('dial').onpointerdown=e=>{dragX=e.clientX;$('dial').setPointerCapture(e.pointerId)};
-$('dial').onpointermove=e=>{if(dragX===null)return;setZoom(zoom*2**((dragX-e.clientX)/90));dragX=e.clientX};
-$('dial').onpointerup=$('dial').onpointercancel=()=>{dragX=null;settle()};
+// 倍率ボタン: タップで固定倍率、左右にスワイプするとダイヤルが出て連続で変わる
+let grab=null;
+$('zooms').onpointerdown=e=>{
+  e.stopPropagation();$('zooms').setPointerCapture(e.pointerId);
+  grab={start:e.clientX,last:e.clientX,v:e.target.dataset.v,moved:false};
+};
+$('zooms').onpointermove=e=>{
+  if(!grab)return;
+  if(!grab.moved&&Math.abs(e.clientX-grab.start)<8)return;
+  grab.moved=true;$('dial').hidden=false;$('zooms').style.opacity=0;
+  const d=grab.last-e.clientX;grab.last=e.clientX;setZoom(zoom*2**(d/80));
+};
+$('zooms').onpointerup=$('zooms').onpointercancel=e=>{
+  if(!grab)return;
+  if(!grab.moved&&grab.v&&e.type==='pointerup')setZoom(+grab.v);
+  grab=null;$('dial').hidden=true;$('zooms').style.opacity=1;settle();
+};
 
-// ピンチで拡大・縮小
-const fingers=new Map();let pinch=0;
+// カメラ部分: 1本指の左右スワイプで構図を切り替え、2本指のピンチで拡大・縮小
+const fingers=new Map();let pinch=0,swipe=null;
 const spread=()=>{const[a,b]=[...fingers.values()];return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
-$('stage').addEventListener('pointerdown',e=>{fingers.set(e.pointerId,e);if(fingers.size===2)pinch=spread()});
+$('stage').addEventListener('pointerdown',e=>{
+  fingers.set(e.pointerId,e);
+  swipe=fingers.size===1?{x:e.clientX,y:e.clientY}:null;
+  if(fingers.size===2)pinch=spread();
+});
 $('stage').addEventListener('pointermove',e=>{
   if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,e);
   if(fingers.size===2&&pinch){const d=spread();setZoom(zoom*d/pinch);pinch=d}
 });
-for(const n of ['pointerup','pointercancel','pointerleave'])$('stage').addEventListener(n,e=>{
-  if(fingers.delete(e.pointerId)&&fingers.size<2){pinch=0;settle()}
+for(const n of ['pointerup','pointercancel'])addEventListener(n,e=>{
+  if(!fingers.delete(e.pointerId))return;
+  if(swipe&&n==='pointerup'){
+    const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;
+    if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)*1.3){
+      current=(current+(dx<0?1:-1)+PRESETS.length)%PRESETS.length;draw();
+    }
+  }
+  swipe=null;
+  if(pinch&&fingers.size<2){pinch=0;settle()}
 });
 addEventListener('resize',drawDial);
 drawDial();
